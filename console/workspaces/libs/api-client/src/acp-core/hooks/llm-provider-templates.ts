@@ -32,6 +32,7 @@ import type {
 import {
   createLLMProviderTemplate,
   deleteLLMProviderTemplate,
+  releaseLLMProviderTemplate,
   getLLMProviderTemplate,
   listLLMProviderTemplates,
   templateDocumentFromRequest,
@@ -114,6 +115,19 @@ export function useDeleteLLMProviderTemplate() {
   return useApiMutation<void, unknown, DeleteLLMProviderTemplatePathParams>({
     action: { verb: 'delete', target: 'llm provider template' },
     mutationFn: (params) => deleteLLMProviderTemplate(params, getToken),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["llm-provider-templates"] });
+    },
+  });
+}
+
+/** Ends a module's management of a resource it manages, for an administrator. */
+export function useReleaseLLMProviderTemplate() {
+  const { getToken } = useAuthHooks();
+  const queryClient = useQueryClient();
+  return useApiMutation<LLMProviderTemplateResponse, unknown, DeleteLLMProviderTemplatePathParams>({
+    action: { verb: "release", target: "llm provider template" },
+    mutationFn: (params) => releaseLLMProviderTemplate(params, getToken),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["llm-provider-templates"] });
     },

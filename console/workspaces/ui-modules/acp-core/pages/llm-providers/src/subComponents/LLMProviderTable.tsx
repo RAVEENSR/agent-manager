@@ -23,16 +23,20 @@ import {
   Chip,
   Stack,
   TablePagination,
+  Tooltip,
 } from "@wso2/oxygen-ui";
-import { ServerCog, Trash } from "@wso2/oxygen-ui-icons-react";
+import { ServerCog, Trash, LockOpen } from "@wso2/oxygen-ui-icons-react";
 import { generatePath, useNavigate, useParams } from "react-router-dom";
 import {
   useDeleteLLMProvider,
   useListLLMProviders,
+  useReleaseLLMProvider,
   useListLLMProviderTemplates,
 } from "@agent-management-platform/api-client";
 import {
   formatRelativeTime,
+  ManagedBadge,
+  managedLockReason,
   ResourceListShell,
   useConfirmationDialog,
 } from "@agent-management-platform/shared-component";
@@ -66,6 +70,7 @@ export function LLMProviderTable({ createAction }: LLMProviderTableProps) {
   } = useListLLMProviders({ orgName: orgId });
 
   const { mutate: deleteProvider } = useDeleteLLMProvider();
+  const { mutate: releaseProvider } = useReleaseLLMProvider();
 
   const { data: templatesData } = useListLLMProviderTemplates({
     orgName: orgId,
@@ -190,7 +195,10 @@ export function LLMProviderTable({ createAction }: LLMProviderTableProps) {
                 >
                   {/* Name */}
                   <ResourceTable.Cell>
-                    <ResourceTable.Name name={displayName} />
+                    <Stack direction="row" alignItems="center" spacing={1}>
+                      <ResourceTable.Name name={displayName} />
+                      <ManagedBadge managed={provider.managed} />
+                    </Stack>
                   </ResourceTable.Cell>
 
                   <ResourceTable.Cell align="left">
@@ -236,11 +244,35 @@ export function LLMProviderTable({ createAction }: LLMProviderTableProps) {
                       )}
                       {/* In the tab order even while hidden: tabbing to it reveals it. */}
                       {canWrite && (
-                        <Box className={RESOURCE_ROW_ACTIONS}>
+                        <Box className={RESOURCE_ROW_ACTIONS} sx={{ display: "flex", gap: 1 }}>
+                          {provider.managed && (
+                            <Button
+                              variant="outlined"
+                              size="small"
+                              startIcon={<LockOpen size={14} />}
+                              onClick={() =>
+                                addConfirmation({
+                                  analytics: { entity: "llm-provider", action: "release" },
+                                  title: "Release LLM Provider",
+                                  description:
+                                    `${provider.managed?.managerDisplayName} stops managing this provider and it becomes yours to change or delete. A later import of the same name from ${provider.managed?.sourceLabel} is refused.`,
+                                  confirmButtonText: "Release",
+                                  confirmButtonIcon: <LockOpen size={16} />,
+                                  onConfirm: () =>
+                                    releaseProvider({ orgName: orgId, providerId: provider.id }),
+                                })
+                              }
+                            >
+                              Release
+                            </Button>
+                          )}
+                          <Tooltip title={provider.managed ? managedLockReason(provider.managed) : ""}>
+                            <span>
                           <Button
                               variant="outlined"
                               color="error"
                               size="small"
+                              disabled={Boolean(provider.managed)}
                               startIcon={<Trash size={14} />}
                               onClick={() =>
                                 addConfirmation({
@@ -261,6 +293,8 @@ export function LLMProviderTable({ createAction }: LLMProviderTableProps) {
                             >
                               Delete
                             </Button>
+                            </span>
+                          </Tooltip>
                         </Box>
                       )}
                     </Stack>
