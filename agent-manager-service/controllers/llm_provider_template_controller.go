@@ -88,11 +88,7 @@ func (c *llmProviderTemplateController) ListLLMProviderTemplates(w http.Response
 	for _, x := range templates {
 		ids = append(ids, x.UUID)
 	}
-	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, ids...)
-	if err != nil {
-		HandleCommonErrors(w, err, "Failed to read the managed status")
-		return
-	}
+	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, ids...)
 	httpx.WriteSuccessResponse(w, http.StatusOK, llmProviderTemplateList(templates, managed, int32(limit), int32(offset), total))
 }
 
@@ -104,11 +100,7 @@ func (c *llmProviderTemplateController) GetLLMProviderTemplate(w http.ResponseWr
 		writeTemplateError(w, err, "Failed to get LLM provider template")
 		return
 	}
-	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
-	if err != nil {
-		HandleCommonErrors(w, err, "Failed to read the managed status")
-		return
-	}
+	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusOK, llmProviderTemplateDocument(t, managed))
 }
 
@@ -132,11 +124,7 @@ func (c *llmProviderTemplateController) CreateLLMProviderTemplate(w http.Respons
 		writeTemplateError(w, err, "Failed to create LLM provider template")
 		return
 	}
-	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
-	if err != nil {
-		HandleCommonErrors(w, err, "Failed to read the managed status")
-		return
-	}
+	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusCreated, llmProviderTemplateDocument(t, managed))
 }
 
@@ -165,11 +153,7 @@ func (c *llmProviderTemplateController) UpdateLLMProviderTemplate(w http.Respons
 		writeTemplateError(w, err, "Failed to update LLM provider template")
 		return
 	}
-	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
-	if err != nil {
-		HandleCommonErrors(w, err, "Failed to read the managed status")
-		return
-	}
+	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusOK, llmProviderTemplateDocument(t, managed))
 }
 
@@ -187,19 +171,17 @@ func (c *llmProviderTemplateController) DeleteLLMProviderTemplate(w http.Respons
 func (c *llmProviderTemplateController) ReleaseLLMProviderTemplate(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	ouID, handle := middleware.OUIDFromRequest(r), r.PathValue(utils.PathParamTemplateID)
-	if err := c.releaser.AdminRelease(ctx, ouID, models.ManagedKindLLMProviderTemplate, handle); err != nil {
-		writeTemplateError(w, err, "Failed to release the LLM provider template")
-		return
-	}
+	// Read before releasing, so nothing that can fail runs after the release commits. Released, the row is no
+	// longer managed.
 	t, err := c.templates.Get(ctx, ouID, handle)
 	if err != nil {
 		writeTemplateError(w, err, "Failed to read the LLM provider template")
 		return
 	}
-	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
-	if err != nil {
-		HandleCommonErrors(w, err, "Failed to read the managed status")
+	if err := c.releaser.AdminRelease(ctx, ouID, models.ManagedKindLLMProviderTemplate, handle); err != nil {
+		writeTemplateError(w, err, "Failed to release the LLM provider template")
 		return
 	}
+	managed := map[string]*models.ManagedStatus{}
 	httpx.WriteSuccessResponse(w, http.StatusOK, llmProviderTemplateDocument(t, managed))
 }

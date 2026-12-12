@@ -118,7 +118,8 @@ func TestManagedProviderDeleteIsRefusedUntilReleased(t *testing.T) {
 func TestReleaseNeedsTheDeletePermission(t *testing.T) {
 	aigateway.SetCurrent(nil)
 	org, handle := freshOrg()
-	scopes := slices.DeleteFunc(adminScopes(), func(p rbac.Permission) bool { return p == rbac.LLMProviderDelete })
+	// Clone: adminScopes returns the shared administrator role, which DeleteFunc would change for later tests.
+	scopes := slices.DeleteFunc(slices.Clone(adminScopes()), func(p rbac.Permission) bool { return p == rbac.LLMProviderDelete })
 	app, _ := apitestutils.MakeAppClientOn(t, wiring.TestClients{
 		PlatformRepository: repositories.NewPlatformRepo(db.GetDB()),
 		SecretMgmtClient:   apitestutils.CreateMockSecretManagementClient(),

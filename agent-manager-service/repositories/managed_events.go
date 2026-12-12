@@ -17,12 +17,12 @@
 package repositories
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -104,50 +104,38 @@ func guardManagedDelete(ctx context.Context, tx *gorm.DB, kind string, id uuid.U
 	return &utils.ManagedByModuleError{Manager: mgr}
 }
 
-// jsonEqual reports two JSON values as equal when they decode to the same thing once empty values are dropped:
-// absent, null, "", [] and {} are equal at any depth, as the API's documents leave them out.
+// jsonEqual reports two JSON values as equal when they decode to the same thing. A value that is absent, null,
+// [] or {} is empty, as the API's documents leave such fields out; inside a value, everything counts, and numbers
+// compare as written rather than as float64.
 func jsonEqual(a, b []byte) bool {
-	decode := func(x []byte) (any, bool) {
-		if strings.TrimSpace(string(x)) == "" {
-			return nil, true
-		}
-		var v any
-		if json.Unmarshal(x, &v) != nil {
-			return nil, false
-		}
-		return pruneEmpty(v), true
-	}
-	va, okA := decode(a)
-	vb, okB := decode(b)
+	va, okA := decodeJSON(a)
+	vb, okB := decodeJSON(b)
 	if !okA || !okB {
 		return string(a) == string(b)
 	}
 	return reflect.DeepEqual(va, vb)
 }
 
-// pruneEmpty drops empty values from decoded JSON, returning nil when nothing is left.
-func pruneEmpty(v any) any {
+// decodeJSON decodes x keeping numbers as json.Number, nil when it is empty.
+func decodeJSON(x []byte) (any, bool) {
+	if len(bytes.TrimSpace(x)) == 0 {
+		return nil, true
+	}
+	dec := json.NewDecoder(bytes.NewReader(x))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return nil, false
+	}
 	switch t := v.(type) {
-	case map[string]any:
-		for k, e := range t {
-			if t[k] = pruneEmpty(e); t[k] == nil {
-				delete(t, k)
-			}
-		}
-		if len(t) == 0 {
-			return nil
-		}
 	case []any:
-		for i, e := range t {
-			t[i] = pruneEmpty(e)
-		}
 		if len(t) == 0 {
-			return nil
+			return nil, true
 		}
-	case string:
-		if t == "" {
-			return nil
+	case map[string]any:
+		if len(t) == 0 {
+			return nil, true
 		}
 	}
-	return v
+	return v, true
 }

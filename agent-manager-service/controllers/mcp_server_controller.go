@@ -86,11 +86,7 @@ func (c *mcpServerController) ListMCPServers(w http.ResponseWriter, r *http.Requ
 	for _, x := range servers {
 		ids = append(ids, x.UUID)
 	}
-	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, ids...)
-	if err != nil {
-		HandleCommonErrors(w, err, "Failed to read the managed status")
-		return
-	}
+	managed := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, ids...)
 	httpx.WriteSuccessResponse(w, http.StatusOK, mcpServerListDocument(servers, managed, int32(limit), int32(offset), total))
 }
 
@@ -102,11 +98,7 @@ func (c *mcpServerController) GetMCPServer(w http.ResponseWriter, r *http.Reques
 		writeMCPServerError(w, err, "Failed to get MCP server")
 		return
 	}
-	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
-	if err != nil {
-		HandleCommonErrors(w, err, "Failed to read the managed status")
-		return
-	}
+	managed := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusOK, mcpServerDocument(s, managed))
 }
 
@@ -130,11 +122,7 @@ func (c *mcpServerController) CreateMCPServer(w http.ResponseWriter, r *http.Req
 		writeMCPServerError(w, err, "Failed to create MCP server")
 		return
 	}
-	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
-	if err != nil {
-		HandleCommonErrors(w, err, "Failed to read the managed status")
-		return
-	}
+	managed := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusCreated, mcpServerDocument(s, managed))
 }
 
@@ -163,11 +151,7 @@ func (c *mcpServerController) UpdateMCPServer(w http.ResponseWriter, r *http.Req
 		writeMCPServerError(w, err, "Failed to update MCP server")
 		return
 	}
-	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
-	if err != nil {
-		HandleCommonErrors(w, err, "Failed to read the managed status")
-		return
-	}
+	managed := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusOK, mcpServerDocument(s, managed))
 }
 
@@ -224,19 +208,17 @@ func (c *mcpServerController) FetchMCPServerInfo(w http.ResponseWriter, r *http.
 func (c *mcpServerController) ReleaseMCPServer(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	ouID, handle := middleware.OUIDFromRequest(r), r.PathValue(utils.PathParamMCPServerID)
-	if err := c.releaser.AdminRelease(ctx, ouID, models.ManagedKindMCPServer, handle); err != nil {
-		writeMCPServerError(w, err, "Failed to release the MCP server")
-		return
-	}
+	// Read before releasing, so nothing that can fail runs after the release commits. Released, the row is no
+	// longer managed.
 	s, err := c.servers.Get(ctx, ouID, handle)
 	if err != nil {
 		writeMCPServerError(w, err, "Failed to read the MCP server")
 		return
 	}
-	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
-	if err != nil {
-		HandleCommonErrors(w, err, "Failed to read the managed status")
+	if err := c.releaser.AdminRelease(ctx, ouID, models.ManagedKindMCPServer, handle); err != nil {
+		writeMCPServerError(w, err, "Failed to release the MCP server")
 		return
 	}
+	managed := map[string]*models.ManagedStatus{}
 	httpx.WriteSuccessResponse(w, http.StatusOK, mcpServerDocument(s, managed))
 }
