@@ -121,6 +121,7 @@ export function useReleaseMCPServer() {
     mutationFn: (params) => releaseMCPServer(params, getToken),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["mcp-servers"] });
+      queryClient.invalidateQueries({ queryKey: ["mcp-server"] });
     },
   });
 }

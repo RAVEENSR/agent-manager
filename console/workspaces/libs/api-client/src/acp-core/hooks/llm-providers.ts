@@ -145,6 +145,7 @@ export function useReleaseLLMProvider() {
     mutationFn: (params) => releaseLLMProvider(params, getToken),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["llm-providers"] });
+      queryClient.invalidateQueries({ queryKey: ["llm-provider"] });
     },
   });
 }

@@ -157,28 +157,28 @@ export function MCPServerTable({ createAction }: MCPServerTableProps) {
                       )}
                       <Tooltip title={server.managed ? managedLockReason(server.managed) : ""}>
                         <span>
-                      <Button
-                        variant="outlined"
-                        color="error"
-                        size="small"
-                        disabled={Boolean(server.managed)}
-                        startIcon={<Trash size={14} />}
-                        onClick={() =>
-                          addConfirmation({
-                            analytics: { entity: "mcp-server", action: "delete" },
-                            title: "Delete MCP Server",
-                            description:
-                              "Are you sure you want to delete this MCP server? A server an MCP proxy fronts can't be deleted.",
-                            confirmButtonText: "Delete",
-                            confirmButtonColor: "error",
-                            confirmButtonIcon: <Trash size={16} />,
-                            onConfirm: () =>
-                              deleteServer({ orgName: orgId, mcpServerId: server.id }),
-                          })
-                        }
-                      >
-                        Delete
-                      </Button>
+                          <Button
+                            variant="outlined"
+                            color="error"
+                            size="small"
+                            disabled={Boolean(server.managed)}
+                            startIcon={<Trash size={14} />}
+                            onClick={() =>
+                              addConfirmation({
+                                analytics: { entity: "mcp-server", action: "delete" },
+                                title: "Delete MCP Server",
+                                description:
+                                  "Are you sure you want to delete this MCP server? A server an MCP proxy fronts can't be deleted.",
+                                confirmButtonText: "Delete",
+                                confirmButtonColor: "error",
+                                confirmButtonIcon: <Trash size={16} />,
+                                onConfirm: () =>
+                                  deleteServer({ orgName: orgId, mcpServerId: server.id }),
+                              })
+                            }
+                          >
+                            Delete
+                          </Button>
                         </span>
                       </Tooltip>
                     </Box>

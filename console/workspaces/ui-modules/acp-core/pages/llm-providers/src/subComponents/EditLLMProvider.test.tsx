@@ -68,6 +68,20 @@ describe("EditLLMProvider", () => {
     expect(descriptionInput()).toHaveValue("Main provider");
   });
 
+  it("locks the name of a managed provider and says why, leaving the description editable", () => {
+    hoisted.provider.data = makeProvider({ description: "Main provider", managed: {
+      manager: "ai-gateway",
+      managerDisplayName: "AI Gateway",
+      managerActive: true,
+      sourceLabel: "prod-eu",
+      editableFields: ["description"],
+    } });
+    renderPage();
+    expect(screen.getByText(/Managed by AI Gateway from prod-eu/)).toBeInTheDocument();
+    expect(nameInput()).toBeDisabled();
+    expect(descriptionInput()).toBeEnabled();
+  });
+
   it("saves trimmed values over the full provider and returns to its page", async () => {
     renderPage();
     fireEvent.change(nameInput(), { target: { value: "  OpenAI Primary " } });

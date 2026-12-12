@@ -130,6 +130,7 @@ export function useReleaseLLMProviderTemplate() {
     mutationFn: (params) => releaseLLMProviderTemplate(params, getToken),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["llm-provider-templates"] });
+      queryClient.invalidateQueries({ queryKey: ["llm-provider-template"] });
     },
   });
 }

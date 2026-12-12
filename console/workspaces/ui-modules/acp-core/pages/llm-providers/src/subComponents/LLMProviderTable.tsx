@@ -268,31 +268,31 @@ export function LLMProviderTable({ createAction }: LLMProviderTableProps) {
                           )}
                           <Tooltip title={provider.managed ? managedLockReason(provider.managed) : ""}>
                             <span>
-                          <Button
-                              variant="outlined"
-                              color="error"
-                              size="small"
-                              disabled={Boolean(provider.managed)}
-                              startIcon={<Trash size={14} />}
-                              onClick={() =>
-                                addConfirmation({
-                                  analytics: { entity: "llm-provider", action: "delete" },
-                                  title: "Delete LLM Provider",
-                                  description:
-                                    "Are you sure you want to delete this provider? This action cannot be undone.",
-                                  confirmButtonText: "Delete",
-                                  confirmButtonColor: "error",
-                                  confirmButtonIcon: <Trash size={16} />,
-                                  onConfirm: () =>
-                                    deleteProvider({
-                                      orgName: orgId,
-                                      providerId: provider.id,
-                                    }),
-                                })
-                              }
-                            >
-                              Delete
-                            </Button>
+                              <Button
+                                variant="outlined"
+                                color="error"
+                                size="small"
+                                disabled={Boolean(provider.managed)}
+                                startIcon={<Trash size={14} />}
+                                onClick={() =>
+                                  addConfirmation({
+                                    analytics: { entity: "llm-provider", action: "delete" },
+                                    title: "Delete LLM Provider",
+                                    description:
+                                      "Are you sure you want to delete this provider? This action cannot be undone.",
+                                    confirmButtonText: "Delete",
+                                    confirmButtonColor: "error",
+                                    confirmButtonIcon: <Trash size={16} />,
+                                    onConfirm: () =>
+                                      deleteProvider({
+                                        orgName: orgId,
+                                        providerId: provider.id,
+                                      }),
+                                  })
+                                }
+                              >
+                                Delete
+                              </Button>
                             </span>
                           </Tooltip>
                         </Box>
