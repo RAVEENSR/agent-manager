@@ -337,6 +337,17 @@ func TestListLeavesOutRowsThatAreGone(t *testing.T) {
 	assert.Equal(t, "here", rows[0].Handle)
 }
 
+// A source label of 255 characters is accepted however many bytes they take.
+func TestApplyCountsSourceLabelCharacters(t *testing.T) {
+	f := newFixture(t)
+	err := db.GetDB().Transaction(func(tx *gorm.DB) error {
+		_, err := f.svc.Apply(context.Background(), tx, f.org, "ai-gateway", models.ManagedKindMCPServer,
+			server("accented"), 1, strings.Repeat("é", 255))
+		return err
+	})
+	require.NoError(t, err)
+}
+
 // A source label is at most 255 characters on every database.
 func TestApplyRefusesALongSourceLabel(t *testing.T) {
 	f := newFixture(t)

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -95,7 +96,7 @@ func (s *Service) Apply(
 	if a.builtin(handle) {
 		return modkit.ApplyResult{}, &modkit.ClashError{Owner: "builtin"}
 	}
-	if len(label) > maxSourceLabel {
+	if utf8.RuneCountInString(label) > maxSourceLabel {
 		return modkit.ApplyResult{}, httpx.NewInvalidInputError("Invalid source label",
 			fmt.Sprintf("a managed resource's source label is at most %d characters", maxSourceLabel))
 	}

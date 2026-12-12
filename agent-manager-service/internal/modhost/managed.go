@@ -19,9 +19,11 @@ package modhost
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -137,14 +139,16 @@ func (m managedResources) List(ctx context.Context, kind string) ([]modkit.Manag
 
 // managedTx is one unit of work: fn's view of the transaction.
 type managedTx struct {
-	m       managedResources
-	orgID   uuid.UUID
-	ctx     context.Context // for the core's statements: never cancelled mid-statement on PostgreSQL
-	tx      *gorm.DB        // the unit's transaction behind the guard
-	ctl     *gorm.DB        // the same, never cancelled: savepoints must roll back even after the deadline
-	mu      sync.Mutex
-	ended   bool
-	records []managedRecord
+	m        managedResources
+	orgID    uuid.UUID
+	ctx      context.Context // for the core's statements: never cancelled mid-statement on PostgreSQL
+	tx       *gorm.DB        // the unit's transaction behind the guard, for the module: nested transactions refused
+	core     *gorm.DB        // the same, for the core's writes, which use savepoints of their own
+	ctl      *gorm.DB        // the same, never cancelled: savepoints must roll back even after the deadline
+	deadline time.Time       // when the unit's time runs out
+	mu       sync.Mutex
+	ended    bool
+	records  []managedRecord
 	// broken is a call whose savepoint could not be rolled back: its writes may remain, so the unit must not
 	// commit. retry is a lock conflict a call hit, which re-runs the unit even if fn swallowed it.
 	broken, retry error
@@ -176,8 +180,13 @@ func (u *managedTx) run(ctx context.Context, tx *gorm.DB, fn func(context.Contex
 		u.ctx = context.WithoutCancel(fctx)
 	}
 	conn := &guardedConn{inner: core.Statement.ConnPool}
-	u.tx = guard(core.WithContext(u.ctx), conn)
+	u.core = guard(core.WithContext(u.ctx), conn)
 	u.ctl = guard(core, conn)
+	u.deadline = deadline
+	// The module's handle refuses savepoints, so a nested transaction of its own cannot roll back a managed
+	// write whose audit record would then still be written.
+	u.tx = u.core.Session(&gorm.Session{NewDB: true, Context: u.ctx})
+	u.tx.Statement.ConnPool = noSavepoints{conn}
 
 	done := make(chan error, 1)
 	go func() {
@@ -227,11 +236,18 @@ func (u *managedTx) inSavepoint(kind string, write func(sp *gorm.DB) error) erro
 	if ended {
 		return errUnitEnded
 	}
+	if u.m.driver == "postgres" {
+		// The statement limit is the time the unit has left, not what it had when it began.
+		ms := max(time.Until(u.deadline).Milliseconds(), 1)
+		if err := u.ctl.Exec(fmt.Sprintf("SET LOCAL statement_timeout = %d", ms)).Error; err != nil {
+			return u.fail(err)
+		}
+	}
 	sp := fmt.Sprintf("managed_%d", savepoints.Add(1))
 	if err := u.ctl.SavePoint(sp).Error; err != nil {
 		return u.fail(err)
 	}
-	if err := write(u.tx); err != nil {
+	if err := write(u.core); err != nil {
 		if rbErr := u.ctl.RollbackTo(sp).Error; rbErr != nil {
 			u.mu.Lock()
 			u.broken = fmt.Errorf("modkit: undoing a failed managed write: %w (after %w)", rbErr, err)
@@ -318,4 +334,19 @@ func (r managedRecord) emit(ctx context.Context, ou, module string) {
 		opts = append(opts, audit.Detail("managed", true), audit.Detail("sourceLabel", r.label))
 	}
 	audit.RecordAncillary(ctx, r.action, opts...)
+}
+
+// errNestedInUnit is a module opening a transaction of its own inside a unit of work.
+var errNestedInUnit = errors.New("modkit: a unit of work cannot hold a nested transaction; write through u.Tx() directly")
+
+// noSavepoints is the module's view of a unit's connection: savepoints, which nested transactions are made of, are
+// refused, so a module cannot roll back part of the unit.
+type noSavepoints struct{ *guardedConn }
+
+func (n noSavepoints) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	q := strings.ToUpper(strings.TrimSpace(query))
+	if strings.HasPrefix(q, "SAVEPOINT") || strings.HasPrefix(q, "ROLLBACK TO") || strings.HasPrefix(q, "RELEASE") {
+		return nil, errNestedInUnit
+	}
+	return n.guardedConn.ExecContext(ctx, query, args...)
 }
