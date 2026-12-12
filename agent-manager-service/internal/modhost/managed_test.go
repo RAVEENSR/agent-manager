@@ -360,3 +360,18 @@ func TestDoRetriesASwallowedLockConflict(t *testing.T) {
 	p, m, _ := f.has(t, "swallowed", "none")
 	assert.True(t, p && m, "applied on the second run")
 }
+
+// A module cannot open a nested transaction in a unit: rolling it back would undo a managed write but not its
+// audit record.
+func TestModuleCannotNestATransaction(t *testing.T) {
+	f := newUnitFixture(t, "ai-gateway")
+	err := f.m.Do(f.ctx, func(ctx context.Context, u modkit.ManagedTx) error {
+		if _, err := managedv1.Apply(u, managedv1.LLMProvider, provider("nested")); err != nil {
+			return err
+		}
+		return u.Tx().Transaction(func(*gorm.DB) error { return errors.New("never reached") })
+	})
+	require.ErrorIs(t, err, errNestedInUnit)
+	p, _, _ := f.has(t, "nested", "none")
+	assert.False(t, p, "the unit failed, so nothing committed")
+}

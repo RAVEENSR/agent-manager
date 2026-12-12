@@ -195,6 +195,26 @@ func TestQueriedRowWriteThatWaitsTooLongIsALockConflict(t *testing.T) {
 	require.NoError(t, held.Commit())
 }
 
+// A row write that misses its turn does not wait without bound for a connection either: with one connection,
+// held by the transaction ahead of it, it fails within the gate's wait.
+func TestQueriedRowWriteDoesNotWaitForAConnectionForever(t *testing.T) {
+	p, _ := gatedPoolBusy(t, 50*time.Millisecond, 50)
+	p.SetMaxOpenConns(1)
+	held := begin(t, p)
+	done := make(chan error, 1)
+	go func() {
+		var id int
+		done <- p.QueryRowContext(context.Background(), "INSERT INTO t (id) VALUES (5) RETURNING id").Scan(&id)
+	}()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("the write waited for a connection without bound")
+	}
+	require.NoError(t, held.Commit())
+}
+
 // Plain writes and transactions share one queue, served in arrival order.
 func TestWritesAndTransactionsShareOneQueue(t *testing.T) {
 	p, _ := gatedPool(t, 5*time.Second)
