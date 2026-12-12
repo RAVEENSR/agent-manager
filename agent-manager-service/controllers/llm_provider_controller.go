@@ -105,7 +105,11 @@ func (c *llmProviderController) ListLLMProviders(w http.ResponseWriter, r *http.
 	for _, x := range providers {
 		ids = append(ids, x.UUID)
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProvider, ids...)
+	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindLLMProvider, ids...)
+	if err != nil {
+		HandleCommonErrors(w, err, "Failed to read the managed status")
+		return
+	}
 	httpx.WriteSuccessResponse(w, http.StatusOK, llmProviderList(providers, managed, int32(limit), int32(offset), total))
 }
 
@@ -117,7 +121,11 @@ func (c *llmProviderController) GetLLMProvider(w http.ResponseWriter, r *http.Re
 		writeProviderError(w, err, "Failed to get LLM provider")
 		return
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProvider, p.UUID)
+	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindLLMProvider, p.UUID)
+	if err != nil {
+		HandleCommonErrors(w, err, "Failed to read the managed status")
+		return
+	}
 	httpx.WriteSuccessResponse(w, http.StatusOK, llmProviderDocument(p, true, managed))
 }
 
@@ -141,7 +149,7 @@ func (c *llmProviderController) CreateLLMProvider(w http.ResponseWriter, r *http
 		writeProviderError(w, err, "Failed to create LLM provider")
 		return
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProvider, p.UUID)
+	managed := writtenStatuses(ctx, c.managed, models.ManagedKindLLMProvider, p.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusCreated, llmProviderDocument(p, true, managed))
 }
 
@@ -170,7 +178,7 @@ func (c *llmProviderController) UpdateLLMProvider(w http.ResponseWriter, r *http
 		writeProviderError(w, err, "Failed to update LLM provider")
 		return
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProvider, p.UUID)
+	managed := writtenStatuses(ctx, c.managed, models.ManagedKindLLMProvider, p.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusOK, llmProviderDocument(p, true, managed))
 }
 

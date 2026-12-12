@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"reflect"
 
 	"github.com/google/uuid"
@@ -106,7 +107,7 @@ func guardManagedDelete(ctx context.Context, tx *gorm.DB, kind string, id uuid.U
 
 // jsonEqual reports two JSON values as equal when they decode to the same thing. A value that is absent, null,
 // [] or {} is empty, as the API's documents leave such fields out; inside a value, everything counts, and numbers
-// compare as written rather than as float64.
+// compare by exact value: 1.0 equals 1, but two integers that round to the same float64 differ.
 func jsonEqual(a, b []byte) bool {
 	va, okA := decodeJSON(a)
 	vb, okB := decodeJSON(b)
@@ -116,7 +117,7 @@ func jsonEqual(a, b []byte) bool {
 	return reflect.DeepEqual(va, vb)
 }
 
-// decodeJSON decodes x keeping numbers as json.Number, nil when it is empty.
+// decodeJSON decodes x with each number as its exact value, nil when it is empty.
 func decodeJSON(x []byte) (any, bool) {
 	if len(bytes.TrimSpace(x)) == 0 {
 		return nil, true
@@ -137,5 +138,28 @@ func decodeJSON(x []byte) (any, bool) {
 			return nil, true
 		}
 	}
-	return v, true
+	return exactNumbers(v), true
+}
+
+// exactNumber is a JSON number's exact value, a type of its own so that it never equals a string.
+type exactNumber string
+
+// exactNumbers replaces each json.Number in v with its exact value as a fraction in lowest terms, so numbers
+// spelled differently compare equal and no precision is lost.
+func exactNumbers(v any) any {
+	switch t := v.(type) {
+	case json.Number:
+		if r, ok := new(big.Rat).SetString(t.String()); ok {
+			return exactNumber(r.RatString())
+		}
+	case []any:
+		for i, e := range t {
+			t[i] = exactNumbers(e)
+		}
+	case map[string]any:
+		for k, e := range t {
+			t[k] = exactNumbers(e)
+		}
+	}
+	return v
 }

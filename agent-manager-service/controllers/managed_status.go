@@ -29,14 +29,20 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/utils"
 )
 
-// managedStatuses is the managed status of the rows of kind with the ids, by id; none without a lookup. It only
-// informs the caller, as the repositories enforce the lock, so a failed lookup is logged and reports none rather
-// than failing a write that has already committed.
-func managedStatuses(ctx context.Context, lookup services.ManagedLookup, kind string, ids ...string) map[string]*models.ManagedStatus {
+// managedStatuses is the managed status of the rows of kind with the ids, by id; none without a lookup. Reads
+// report a failed lookup rather than show a managed row as unmanaged.
+func managedStatuses(ctx context.Context, lookup services.ManagedLookup, kind string, ids ...string) (map[string]*models.ManagedStatus, error) {
 	if lookup == nil {
-		return map[string]*models.ManagedStatus{}
+		return map[string]*models.ManagedStatus{}, nil
 	}
-	statuses, err := lookup.Statuses(ctx, kind, ids)
+	return lookup.Statuses(ctx, kind, ids)
+}
+
+// writtenStatuses is managedStatuses for the answer to a write that has committed: the status only informs the
+// caller, as the repositories enforce the lock, so a failed lookup is logged and reports none rather than failing
+// the write.
+func writtenStatuses(ctx context.Context, lookup services.ManagedLookup, kind string, ids ...string) map[string]*models.ManagedStatus {
+	statuses, err := managedStatuses(ctx, lookup, kind, ids...)
 	if err != nil {
 		logger.GetLogger(ctx).Warn("reading the managed status failed; reporting none", "kind", kind, "error", err)
 		return map[string]*models.ManagedStatus{}

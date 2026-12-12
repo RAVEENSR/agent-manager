@@ -27,6 +27,7 @@ import (
 
 	"github.com/wso2/agent-manager/agent-manager-service/models"
 	"github.com/wso2/agent-manager/agent-manager-service/pkg/apiv1"
+	"github.com/wso2/agent-manager/agent-manager-service/services"
 	"github.com/wso2/agent-manager/agent-manager-service/utils"
 )
 
@@ -39,13 +40,72 @@ func (f fakeLookup) Statuses(context.Context, string, []string) (map[string]*mod
 	return f.statuses, f.err
 }
 
-func TestManagedStatusesInformButNeverFail(t *testing.T) {
+func TestManagedStatuses(t *testing.T) {
 	ctx := context.Background()
 	held := map[string]*models.ManagedStatus{"id-1": {Manager: "ai-gateway"}}
-	assert.Equal(t, held, managedStatuses(ctx, fakeLookup{statuses: held}, models.ManagedKindLLMProvider, "id-1"))
-	assert.Empty(t, managedStatuses(ctx, nil, models.ManagedKindLLMProvider, "id-1"), "no lookup reports none")
-	assert.Empty(t, managedStatuses(ctx, fakeLookup{err: errors.New("db down")}, models.ManagedKindLLMProvider, "id-1"),
-		"a failed lookup reports none rather than failing a write that already committed")
+	failing := fakeLookup{err: errors.New("db down")}
+
+	got, err := managedStatuses(ctx, fakeLookup{statuses: held}, models.ManagedKindLLMProvider, "id-1")
+	assert.NoError(t, err)
+	assert.Equal(t, held, got)
+	got, err = managedStatuses(ctx, nil, models.ManagedKindLLMProvider, "id-1")
+	assert.NoError(t, err)
+	assert.Empty(t, got, "no lookup reports none")
+	_, err = managedStatuses(ctx, failing, models.ManagedKindLLMProvider, "id-1")
+	assert.Error(t, err, "a read reports a failed lookup")
+
+	assert.Equal(t, held, writtenStatuses(ctx, fakeLookup{statuses: held}, models.ManagedKindLLMProvider, "id-1"))
+	assert.Empty(t, writtenStatuses(ctx, failing, models.ManagedKindLLMProvider, "id-1"),
+		"a write that committed reports none rather than failing")
+}
+
+type fakeProviders struct{ services.LLMProviderService }
+
+func (fakeProviders) List(context.Context, string, int32, int32) ([]*models.LLMProviderResponse, int32, error) {
+	return []*models.LLMProviderResponse{{UUID: "id-1", Handle: "p"}}, 1, nil
+}
+
+func (fakeProviders) Get(context.Context, string, string) (*models.LLMProviderResponse, error) {
+	return &models.LLMProviderResponse{UUID: "id-1", Handle: "p"}, nil
+}
+
+type fakeServers struct{ services.MCPServerService }
+
+func (fakeServers) List(context.Context, string, int32, int32) ([]*models.MCPServerResponse, int32, error) {
+	return []*models.MCPServerResponse{{UUID: "id-1", Handle: "s"}}, 1, nil
+}
+
+func (fakeServers) Get(context.Context, string, string) (*models.MCPServerResponse, error) {
+	return &models.MCPServerResponse{UUID: "id-1", Handle: "s"}, nil
+}
+
+type fakeTemplates struct {
+	services.LLMProviderTemplateService
+}
+
+func (fakeTemplates) List(context.Context, string, int32, int32) ([]*models.LLMProviderTemplateResponse, int32, error) {
+	return []*models.LLMProviderTemplateResponse{{UUID: "id-1", Handle: "t"}}, 1, nil
+}
+
+func (fakeTemplates) Get(context.Context, string, string) (*models.LLMProviderTemplateResponse, error) {
+	return &models.LLMProviderTemplateResponse{UUID: "id-1", Handle: "t"}, nil
+}
+
+// A read whose managed status cannot be read fails rather than show a managed row as unmanaged.
+func TestReadsFailWhenTheManagedStatusCannotBeRead(t *testing.T) {
+	failing := fakeLookup{err: errors.New("db down")}
+	providers := NewLLMProviderController(fakeProviders{}, failing, nil)
+	servers := NewMCPServerController(fakeServers{}, failing, nil)
+	templates := NewLLMProviderTemplateController(fakeTemplates{}, failing, nil)
+	for name, handler := range map[string]http.HandlerFunc{
+		"list providers": providers.ListLLMProviders, "get provider": providers.GetLLMProvider,
+		"list servers": servers.ListMCPServers, "get server": servers.GetMCPServer,
+		"list templates": templates.ListLLMProviderTemplates, "get template": templates.GetLLMProviderTemplate,
+	} {
+		w := httptest.NewRecorder()
+		handler(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+		assert.Equal(t, http.StatusInternalServerError, w.Code, name)
+	}
 }
 
 func TestManagedDocument(t *testing.T) {

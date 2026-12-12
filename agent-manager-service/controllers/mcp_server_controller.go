@@ -86,7 +86,11 @@ func (c *mcpServerController) ListMCPServers(w http.ResponseWriter, r *http.Requ
 	for _, x := range servers {
 		ids = append(ids, x.UUID)
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, ids...)
+	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, ids...)
+	if err != nil {
+		HandleCommonErrors(w, err, "Failed to read the managed status")
+		return
+	}
 	httpx.WriteSuccessResponse(w, http.StatusOK, mcpServerListDocument(servers, managed, int32(limit), int32(offset), total))
 }
 
@@ -98,7 +102,11 @@ func (c *mcpServerController) GetMCPServer(w http.ResponseWriter, r *http.Reques
 		writeMCPServerError(w, err, "Failed to get MCP server")
 		return
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
+	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
+	if err != nil {
+		HandleCommonErrors(w, err, "Failed to read the managed status")
+		return
+	}
 	httpx.WriteSuccessResponse(w, http.StatusOK, mcpServerDocument(s, managed))
 }
 
@@ -122,7 +130,7 @@ func (c *mcpServerController) CreateMCPServer(w http.ResponseWriter, r *http.Req
 		writeMCPServerError(w, err, "Failed to create MCP server")
 		return
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
+	managed := writtenStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusCreated, mcpServerDocument(s, managed))
 }
 
@@ -151,7 +159,7 @@ func (c *mcpServerController) UpdateMCPServer(w http.ResponseWriter, r *http.Req
 		writeMCPServerError(w, err, "Failed to update MCP server")
 		return
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
+	managed := writtenStatuses(ctx, c.managed, models.ManagedKindMCPServer, s.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusOK, mcpServerDocument(s, managed))
 }
 

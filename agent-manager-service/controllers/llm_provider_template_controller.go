@@ -88,7 +88,11 @@ func (c *llmProviderTemplateController) ListLLMProviderTemplates(w http.Response
 	for _, x := range templates {
 		ids = append(ids, x.UUID)
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, ids...)
+	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, ids...)
+	if err != nil {
+		HandleCommonErrors(w, err, "Failed to read the managed status")
+		return
+	}
 	httpx.WriteSuccessResponse(w, http.StatusOK, llmProviderTemplateList(templates, managed, int32(limit), int32(offset), total))
 }
 
@@ -100,7 +104,11 @@ func (c *llmProviderTemplateController) GetLLMProviderTemplate(w http.ResponseWr
 		writeTemplateError(w, err, "Failed to get LLM provider template")
 		return
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
+	managed, err := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
+	if err != nil {
+		HandleCommonErrors(w, err, "Failed to read the managed status")
+		return
+	}
 	httpx.WriteSuccessResponse(w, http.StatusOK, llmProviderTemplateDocument(t, managed))
 }
 
@@ -124,7 +132,7 @@ func (c *llmProviderTemplateController) CreateLLMProviderTemplate(w http.Respons
 		writeTemplateError(w, err, "Failed to create LLM provider template")
 		return
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
+	managed := writtenStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusCreated, llmProviderTemplateDocument(t, managed))
 }
 
@@ -153,7 +161,7 @@ func (c *llmProviderTemplateController) UpdateLLMProviderTemplate(w http.Respons
 		writeTemplateError(w, err, "Failed to update LLM provider template")
 		return
 	}
-	managed := managedStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
+	managed := writtenStatuses(ctx, c.managed, models.ManagedKindLLMProviderTemplate, t.UUID)
 	httpx.WriteSuccessResponse(w, http.StatusOK, llmProviderTemplateDocument(t, managed))
 }
 

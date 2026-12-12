@@ -64,6 +64,9 @@ func TestJSONEqual(t *testing.T) {
 		{"an empty string inside a schema counts", `[{"inputSchema":{"const":""}}]`, `[{"inputSchema":{}}]`, false},
 		{"an empty list inside a value counts", `[{"models":[]}]`, `[{}]`, false},
 		{"large integers are not rounded", `{"const":9007199254740993}`, `{"const":9007199254740992}`, false},
+		{"a number spelled differently is the same number", `[{"minimum":1.0,"max":1e2}]`, `[{"minimum":1,"max":100}]`, true},
+		{"different numbers differ", `{"minimum":1.5}`, `{"minimum":1}`, false},
+		{"a number is not a string", `{"const":"1"}`, `{"const":1}`, false},
 		{"a value and an empty one", `[{"name":"t"}]`, "", false},
 		{"not JSON compares as text", "{", "{", true},
 	} {
