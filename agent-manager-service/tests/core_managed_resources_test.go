@@ -127,6 +127,46 @@ func TestReleaseNeedsTheDeletePermission(t *testing.T) {
 	mustCall(t, app, http.StatusForbidden, http.MethodPost, providersPath("/guarded/release"), nil)
 }
 
+// A module stores its empty lists as [] and model entries with empty fields; the document a user gets back leaves
+// those out. Saving that document with only a new description must not count them as changed.
+func TestManagedRowsTakeADescriptionEditOfTheirOwnDocument(t *testing.T) {
+	app, org := mcpServersApp(t, "")
+	srv := decodeAs[apiv1.McpServerDocument](t, mustCall(t, app, http.StatusCreated, http.MethodPost, mcpServersPath(""),
+		mcpServerDocument("synced", "Synced", "https://mcp.example.com/mcp", nil)))
+	manage(t, org, models.ManagedKindMCPServer, *srv.Metadata.Uid)
+	require.NoError(t, db.GetDB().Table("mcp_servers").Where("id = ?", *srv.Metadata.Uid).
+		Updates(map[string]any{
+			"tools": []byte("[]"), "prompts": []byte("[]"), "resources": []byte("[]"), "server_info": []byte("{}"),
+		}).Error)
+	doc := decodeAs[apiv1.McpServerDocument](t, mustCall(t, app, http.StatusOK, http.MethodGet, mcpServersPath("/synced"), nil))
+	note := "a user's note"
+	doc.Spec.Description = &note
+	got := decodeAs[apiv1.McpServerDocument](t, mustCall(t, app, http.StatusOK, http.MethodPut, mcpServersPath("/synced"), doc))
+	assert.Equal(t, note, *got.Spec.Description)
+
+	papp, porg := providersApp(t)
+	p := managedProvider(t, papp, porg, "synced")
+	require.NoError(t, db.GetDB().Table("llm_providers").Where("id = ?", *p.Metadata.Uid).
+		Update("model_providers", []byte(`[{"id":"openai","name":"OpenAI","models":[]}]`)).Error)
+	pdoc := decodeAs[apiv1.LlmProviderDocument](t, mustCall(t, papp, http.StatusOK, http.MethodGet, providersPath("/synced"), nil))
+	pdoc.Spec.Description = &note
+	gotP := decodeAs[apiv1.LlmProviderDocument](t, mustCall(t, papp, http.StatusOK, http.MethodPut, providersPath("/synced"), pdoc))
+	assert.Equal(t, note, *gotP.Spec.Description)
+}
+
+// serverInfo is locked: the module writes it, so a user's PUT may not change it.
+func TestManagedMCPServerInfoIsLocked(t *testing.T) {
+	app, org := mcpServersApp(t, "")
+	srv := decodeAs[apiv1.McpServerDocument](t, mustCall(t, app, http.StatusCreated, http.MethodPost, mcpServersPath(""),
+		mcpServerDocument("info", "Info", "https://mcp.example.com/mcp", nil)))
+	manage(t, org, models.ManagedKindMCPServer, *srv.Metadata.Uid)
+	doc := decodeAs[apiv1.McpServerDocument](t, mustCall(t, app, http.StatusOK, http.MethodGet, mcpServersPath("/info"), nil))
+	doc.Spec.ServerInfo = map[string]any{"name": "spoofed"}
+	e := decodeAs[apiError](t, mustCall(t, app, http.StatusConflict, http.MethodPut, mcpServersPath("/info"), doc))
+	assert.Equal(t, "MANAGED_FIELD_LOCKED", e.Code)
+	assert.Contains(t, e.Message+e.Reason, "serverInfo")
+}
+
 func TestManagedMCPServerAndTemplateAreLockedAndReleased(t *testing.T) {
 	app, org := mcpServersApp(t, "")
 	srv := decodeAs[apiv1.McpServerDocument](t, mustCall(t, app, http.StatusCreated, http.MethodPost, mcpServersPath(""),

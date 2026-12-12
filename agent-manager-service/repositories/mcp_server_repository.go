@@ -472,7 +472,12 @@ func serverChanges(s *models.MCPServer, in MCPServerInput) []string {
 	for _, f := range []struct {
 		name     string
 		in, held []byte
-	}{{"tools", in.Tools, s.Tools}, {"prompts", in.Prompts, s.Prompts}, {"resources", in.Resources, s.Resources}} {
+	}{
+		{"tools", in.Tools, s.Tools},
+		{"prompts", in.Prompts, s.Prompts},
+		{"resources", in.Resources, s.Resources},
+		{"serverInfo", in.ServerInfo, s.ServerInfo},
+	} {
 		if !jsonEqual(f.in, f.held) {
 			fields = append(fields, f.name)
 		}

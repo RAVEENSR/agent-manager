@@ -104,15 +104,50 @@ func guardManagedDelete(ctx context.Context, tx *gorm.DB, kind string, id uuid.U
 	return &utils.ManagedByModuleError{Manager: mgr}
 }
 
-// jsonEqual reports two JSON values as equal when they decode to the same thing; absent and null are equal.
+// jsonEqual reports two JSON values as equal when they decode to the same thing once empty values are dropped:
+// absent, null, "", [] and {} are equal at any depth, as the API's documents leave them out.
 func jsonEqual(a, b []byte) bool {
-	empty := func(x []byte) bool { s := strings.TrimSpace(string(x)); return s == "" || s == "null" }
-	if empty(a) || empty(b) {
-		return empty(a) && empty(b)
+	decode := func(x []byte) (any, bool) {
+		if strings.TrimSpace(string(x)) == "" {
+			return nil, true
+		}
+		var v any
+		if json.Unmarshal(x, &v) != nil {
+			return nil, false
+		}
+		return pruneEmpty(v), true
 	}
-	var va, vb any
-	if json.Unmarshal(a, &va) != nil || json.Unmarshal(b, &vb) != nil {
+	va, okA := decode(a)
+	vb, okB := decode(b)
+	if !okA || !okB {
 		return string(a) == string(b)
 	}
 	return reflect.DeepEqual(va, vb)
+}
+
+// pruneEmpty drops empty values from decoded JSON, returning nil when nothing is left.
+func pruneEmpty(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, e := range t {
+			if t[k] = pruneEmpty(e); t[k] == nil {
+				delete(t, k)
+			}
+		}
+		if len(t) == 0 {
+			return nil
+		}
+	case []any:
+		for i, e := range t {
+			t[i] = pruneEmpty(e)
+		}
+		if len(t) == 0 {
+			return nil
+		}
+	case string:
+		if t == "" {
+			return nil
+		}
+	}
+	return v
 }

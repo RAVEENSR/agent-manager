@@ -19,6 +19,7 @@ package managed
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -217,6 +218,24 @@ func TestApplyKeepsTheUsersDescription(t *testing.T) {
 	got, err := f.repos.servers.Get(context.Background(), f.ou, "described")
 	require.NoError(t, err)
 	assert.Equal(t, "edited by a user", got.Description)
+}
+
+// A module's model providers are stored as the API would store them, so the document a user gets back and saves
+// compares equal to what is stored.
+func TestApplyStoresModelProvidersInTheAPIShape(t *testing.T) {
+	f := newFixture(t)
+	p := provider("shaped", "sk")
+	p.ModelProviders = json.RawMessage(`[{"id":"openai","name":"OpenAI","notInTheAPI":true,"models":[]}]`)
+	_, err := f.apply("ai-gateway", models.ManagedKindLLMProvider, p, 1)
+	require.NoError(t, err)
+	var row models.LLMProvider
+	require.NoError(t, db.GetDB().Where("org_id = ? AND handle = ?", f.org, "shaped").Take(&row).Error)
+	assert.JSONEq(t, `[{"id":"openai","name":"OpenAI","models":[]}]`, string(row.ModelProviders))
+
+	bad := provider("bad-shape", "sk")
+	bad.ModelProviders = json.RawMessage(`{"not":"a list"}`)
+	_, err = f.apply("ai-gateway", models.ManagedKindLLMProvider, bad, 1)
+	assert.NotNil(t, httpx.IsValidationError(err), "a malformed list is refused as REST refuses it, got %v", err)
 }
 
 func TestApplyRejectsWhatRESTRejects(t *testing.T) {
