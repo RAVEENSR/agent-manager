@@ -332,3 +332,31 @@ func TestManagedIsBoundToTheCallingModule(t *testing.T) {
 	require.NoError(t, db.GetDB().Where("org_id = ?", f.ou).Take(&rec).Error)
 	assert.Equal(t, "ai-gateway", rec.Manager, "the host fills in the module; nothing the module sends can")
 }
+
+// conflictOnce is a writer whose first Apply fails with a deadlock.
+type conflictOnce struct {
+	ManagedWriter
+	failed atomic.Bool
+}
+
+func (w *conflictOnce) Apply(ctx context.Context, tx *gorm.DB, org uuid.UUID, module, kind string, spec any, rev int64, label string) (modkit.ApplyResult, error) {
+	if !w.failed.Swap(true) {
+		return modkit.ApplyResult{}, &pgconn.PgError{Code: "40P01"}
+	}
+	return w.ManagedWriter.Apply(ctx, tx, org, module, kind, spec, rev, label)
+}
+
+// A lock conflict re-runs the unit even when fn records it and returns nil, so the import is not lost.
+func TestDoRetriesASwallowedLockConflict(t *testing.T) {
+	f := newUnitFixture(t, "ai-gateway")
+	f.m.writer = &conflictOnce{ManagedWriter: f.m.writer}
+	var runs atomic.Int32
+	require.NoError(t, f.m.Do(f.ctx, func(ctx context.Context, u modkit.ManagedTx) error {
+		runs.Add(1)
+		_, _ = managedv1.Apply(u, managedv1.LLMProvider, provider("swallowed")) // the module swallows the error
+		return nil
+	}))
+	assert.EqualValues(t, 2, runs.Load())
+	p, m, _ := f.has(t, "swallowed", "none")
+	assert.True(t, p && m, "applied on the second run")
+}

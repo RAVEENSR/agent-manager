@@ -17,6 +17,7 @@
 package modhost
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -107,9 +108,11 @@ func (m managedResources) Do(ctx context.Context, fn func(ctx context.Context, u
 	var done []managedRecord
 	err = dbx.RetryTx(ctx, m.db, func(tx *gorm.DB) error {
 		u := &managedTx{m: m, orgID: orgID}
-		err := u.run(ctx, tx, fn)
-		done = u.records
-		return err
+		if err := u.run(ctx, tx, fn); err != nil {
+			return err
+		}
+		done = u.committed()
+		return nil
 	})
 	if err != nil {
 		return err
@@ -138,17 +141,28 @@ type managedTx struct {
 	orgID   uuid.UUID
 	ctx     context.Context // for the core's statements: never cancelled mid-statement on PostgreSQL
 	tx      *gorm.DB        // the unit's transaction behind the guard
+	ctl     *gorm.DB        // the same, never cancelled: savepoints must roll back even after the deadline
 	mu      sync.Mutex
 	ended   bool
 	records []managedRecord
+	// broken is a call whose savepoint could not be rolled back: its writes may remain, so the unit must not
+	// commit. retry is a lock conflict a call hit, which re-runs the unit even if fn swallowed it.
+	broken, retry error
+}
+
+// committed is the unit's audit records, once fn has returned.
+func (u *managedTx) committed() []managedRecord {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]managedRecord(nil), u.records...)
 }
 
 // run runs fn as a delete hook runs: with a deadline, behind a guard that refuses statements once it returns or
 // runs out of time, and recovering a panic.
 func (u *managedTx) run(ctx context.Context, tx *gorm.DB, fn func(context.Context, modkit.ManagedTx) error) error {
-	deadline := time.Now().Add(modkit.HookTimeout)
-	fctx, cancel := context.WithDeadline(ctx, deadline)
+	fctx, cancel := context.WithDeadline(ctx, time.Now().Add(modkit.HookTimeout))
 	defer cancel()
+	deadline, _ := fctx.Deadline() // the caller's own deadline, when it is sooner
 
 	core := tx.WithContext(context.WithoutCancel(ctx))
 	u.ctx = fctx
@@ -163,6 +177,7 @@ func (u *managedTx) run(ctx context.Context, tx *gorm.DB, fn func(context.Contex
 	}
 	conn := &guardedConn{inner: core.Statement.ConnPool}
 	u.tx = guard(core.WithContext(u.ctx), conn)
+	u.ctl = guard(core, conn)
 
 	done := make(chan error, 1)
 	go func() {
@@ -183,6 +198,13 @@ func (u *managedTx) run(ctx context.Context, tx *gorm.DB, fn func(context.Contex
 	u.ended = true
 	u.mu.Unlock()
 	conn.close()
+	u.mu.Lock()
+	if err == nil {
+		// A rollback that failed leaves writes the module may think undone; a swallowed lock conflict still
+		// needs the unit run again.
+		err = cmp.Or(u.broken, u.retry)
+	}
+	u.mu.Unlock()
 	if err == nil && u.m.driver == "postgres" {
 		err = core.Exec("SET LOCAL statement_timeout TO DEFAULT").Error
 	}
@@ -205,7 +227,29 @@ func (u *managedTx) inSavepoint(kind string, write func(sp *gorm.DB) error) erro
 	if ended {
 		return errUnitEnded
 	}
-	return u.tx.Transaction(write)
+	sp := fmt.Sprintf("managed_%d", savepoints.Add(1))
+	if err := u.ctl.SavePoint(sp).Error; err != nil {
+		return u.fail(err)
+	}
+	if err := write(u.tx); err != nil {
+		if rbErr := u.ctl.RollbackTo(sp).Error; rbErr != nil {
+			u.mu.Lock()
+			u.broken = fmt.Errorf("modkit: undoing a failed managed write: %w (after %w)", rbErr, err)
+			u.mu.Unlock()
+		}
+		return u.fail(err)
+	}
+	return nil
+}
+
+// fail notes a lock conflict, so the unit runs again whatever fn does with the error, and returns err.
+func (u *managedTx) fail(err error) error {
+	if dbx.Retryable(err) {
+		u.mu.Lock()
+		u.retry = err
+		u.mu.Unlock()
+	}
+	return err
 }
 
 func (u *managedTx) Apply(kind string, spec any, revision int64, label string) (modkit.ApplyResult, error) {
