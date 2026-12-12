@@ -103,8 +103,30 @@ func (p *lockProbe) Run(ctx context.Context, tx *gorm.DB, phase modkit.Phase, _ 
 
 func installProbe(t *testing.T, p *lockProbe) {
 	t.Helper()
+	// The probe needs a connection of its own beside the delete's: a pool limited to one would make it wait
+	// for a connection, not for the row.
+	sqlDB, err := db.GetDB().DB()
+	require.NoError(t, err)
+	if before := sqlDB.Stats().MaxOpenConnections; before == 1 {
+		sqlDB.SetMaxOpenConns(2)
+		t.Cleanup(func() { sqlDB.SetMaxOpenConns(before) })
+	}
 	coreext.Set(p)
 	t.Cleanup(func() { coreext.Set(coreext.Static(nil)) })
+}
+
+// The probe gets a second connection even when the pool is limited to one, and the limit is restored after.
+func TestLockProbeHasItsOwnConnection(t *testing.T) {
+	sqlDB, err := db.GetDB().DB()
+	require.NoError(t, err)
+	before := sqlDB.Stats().MaxOpenConnections
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { sqlDB.SetMaxOpenConns(before) })
+	t.Run("probe", func(t *testing.T) {
+		installProbe(t, &lockProbe{})
+		assert.Equal(t, 2, sqlDB.Stats().MaxOpenConnections)
+	})
+	assert.Equal(t, 1, sqlDB.Stats().MaxOpenConnections, "restored after the test")
 }
 
 func TestTemplateCreateTxSeesItsOwnTransaction(t *testing.T) {
@@ -675,4 +697,36 @@ func TestDeleteOfARowGoneBeforeTheLock(t *testing.T) {
 		require.ErrorIs(t, c.del(), c.notFound, c.table)
 		assert.False(t, finalized.Load(), c.table)
 	}
+}
+
+// Deleting a core row deletes its managed record with it, so a later row under the same handle starts unmanaged.
+func TestDeleteRemovesTheManagedRecord(t *testing.T) {
+	ou := newOrg(t)
+	orgID := orgUUID(t, ou)
+	templates := NewLLMProviderTemplateRepo(db.GetDB())
+	providers := NewLLMProviderRepo(db.GetDB(), testSecrets(t))
+	servers := NewMCPServerRepo(db.GetDB(), testSecrets(t))
+	tmpl, err := templates.Create(context.Background(), ou, LLMProviderTemplateInput{Handle: "managed", DisplayName: "M"})
+	require.NoError(t, err)
+	prov, err := providers.Create(context.Background(), ou, providerInput("managed", "sk"))
+	require.NoError(t, err)
+	srv, err := servers.Create(context.Background(), ou, mcpInput("managed", "x"))
+	require.NoError(t, err)
+
+	for kind, id := range map[string]string{
+		models.ManagedKindLLMProviderTemplate: tmpl.UUID,
+		models.ManagedKindLLMProvider:         prov.UUID,
+		models.ManagedKindMCPServer:           srv.UUID,
+	} {
+		require.NoError(t, db.GetDB().Create(&models.ManagedResource{
+			Kind: kind, ResourceID: uuid.MustParse(id), OrgID: orgID, Manager: "ai-gateway", Revision: 1, UpdatedAt: time.Now().UTC(),
+		}).Error)
+	}
+	require.NoError(t, providers.Delete(context.Background(), ou, "managed"))
+	require.NoError(t, servers.Delete(context.Background(), ou, "managed"))
+	require.NoError(t, templates.Delete(context.Background(), ou, "managed"))
+
+	var n int64
+	require.NoError(t, db.GetDB().Model(&models.ManagedResource{}).Where("org_id = ?", orgID).Count(&n).Error)
+	assert.Zero(t, n)
 }

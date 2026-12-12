@@ -279,13 +279,17 @@ func (c *connPool) QueryRowContext(ctx context.Context, query string, args ...in
 	slog.Debug("connPool:QueryRowContext", "log_type", "connPool", "query", query)
 	if isWrite(query) {
 		release, err := c.takeTurn(ctx)
-		if err != nil {
-			// A Row carries its error only from a query, so ask one that fails at once with ctx's cause.
-			cctx, cancel := context.WithCancelCause(ctx)
-			cancel(err)
-			return c.DB.QueryRowContext(cctx, query, utcArgs(args)...)
+		if err == nil {
+			defer release()
+		} else {
+			// A sql.Row can carry only the error of its own query, so a write that did not get its turn runs
+			// anyway, and SQLite's busy handler reports the conflict as a lock error, as it did before the gate.
+			// It waits at most twice the gate's wait in all: SQLite's busy timeout, which the gate's wait
+			// matches, reports the conflict first whenever a connection is free.
+			bounded, cancel := context.WithTimeout(ctx, 2*c.gate.wait)
+			time.AfterFunc(2*c.gate.wait, cancel)
+			ctx = bounded
 		}
-		defer release()
 	}
 	_ = c.retry(ctx, "QueryRowContext", func() error {
 		val = c.DB.QueryRowContext(ctx, query, utcArgs(args)...)

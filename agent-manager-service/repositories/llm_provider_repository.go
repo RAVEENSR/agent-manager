@@ -412,6 +412,9 @@ func (r *llmProviderRepo) Delete(ctx context.Context, ouID, handle string) error
 		if res.RowsAffected == 0 {
 			return utils.ErrLLMProviderNotFound
 		}
+		if err := deleteManagedRecord(tx, models.ManagedKindLLMProvider, p.ID); err != nil {
+			return err
+		}
 		for _, e := range []*models.LLMProviderEndpoint{stored.Upstream.Main, stored.Upstream.Sandbox} {
 			if err := ReleaseSecret(tx, secretIDOf(e)); err != nil {
 				return err
@@ -425,6 +428,9 @@ func (r *llmProviderRepo) Delete(ctx context.Context, ouID, handle string) error
 func (r *llmProviderRepo) emit(ctx context.Context, tx *gorm.DB, eventType string, p *models.LLMProviderResponse) error {
 	object, err := llmProviderObject(p)
 	if err != nil {
+		return err
+	}
+	if err := addManaged(ctx, tx, models.ManagedKindLLMProvider, p.UUID, object); err != nil {
 		return err
 	}
 	return emit(ctx, coreext.Begin(ctx, modkit.ResourceLLMProvider), tx, eventType, p.OrgID, p.Handle, object)

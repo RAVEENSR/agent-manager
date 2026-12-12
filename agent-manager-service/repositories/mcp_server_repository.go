@@ -403,6 +403,9 @@ func (r *mcpServerRepo) Delete(ctx context.Context, ouID, handle string) error {
 		if res.RowsAffected == 0 {
 			return utils.ErrMCPServerNotFound
 		}
+		if err := deleteManagedRecord(tx, models.ManagedKindMCPServer, s.ID); err != nil {
+			return err
+		}
 		if err := ReleaseSecret(tx, s.SecretID); err != nil {
 			return err
 		}
@@ -414,6 +417,9 @@ func (r *mcpServerRepo) Delete(ctx context.Context, ouID, handle string) error {
 func (r *mcpServerRepo) emit(ctx context.Context, tx *gorm.DB, eventType string, s *models.MCPServerResponse) error {
 	object, err := mcpServerObject(s)
 	if err != nil {
+		return err
+	}
+	if err := addManaged(ctx, tx, models.ManagedKindMCPServer, s.UUID, object); err != nil {
 		return err
 	}
 	return emit(ctx, coreext.Begin(ctx, modkit.ResourceMCPServer), tx, eventType, s.OrgID, s.Handle, object)

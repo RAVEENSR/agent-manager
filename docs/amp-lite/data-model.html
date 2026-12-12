@@ -453,6 +453,21 @@ svg .ctable { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
 <text x="684" y="2132"><tspan class="fkey">handle</tspan><tspan class="fnote" dx="7">unique per org</tspan></text>
 <text x="684" y="2148"><tspan class="fkey">metadata</tspan><tspan class="fnote" dx="7">endpoint, auth</tspan></text>
 </g>
+<g class="card" id="card-cmanaged">
+<rect x="420" y="1952" width="220" height="198" rx="9" fill="#ffffff" stroke="#be185d" stroke-width="1.6" filter="url(#shadow)"/>
+<rect x="420" y="1952" width="6" height="198" rx="3" fill="#be185d"/>
+<text x="434" y="1976" class="ctitle" fill="#0f172a">Managed resource</text>
+<text x="434" y="1990" class="ctable">managed_resources</text>
+<text x="434" y="2012" class="cpurpose" fill="#0f172a">Which module manages a core row</text>
+<text x="434" y="2028" class="cpurpose" fill="#0f172a">it imports from an outside</text>
+<text x="434" y="2044" class="cpurpose" fill="#0f172a">system.</text>
+<text x="434" y="2062" class="crel" fill="#be185d">Apply never overwrites a row it</text>
+<text x="434" y="2076" class="crel" fill="#be185d">did not create.</text>
+<line x1="434" y1="2083" x2="628" y2="2083" stroke="#e2e8f0"/>
+<text x="434" y="2100"><tspan class="fkey">kind</tspan><tspan class="fnote" dx="7">+ resource_id, the row</tspan></text>
+<text x="434" y="2116"><tspan class="fkey">manager</tspan><tspan class="fnote" dx="7">the module</tspan></text>
+<text x="434" y="2132"><tspan class="fkey">revision</tspan><tspan class="fnote" dx="7">last applied</tspan></text>
+</g>
 <g class="card" id="card-gwenv">
 <rect x="975" y="190" width="245" height="254" rx="9" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6" filter="url(#shadow)"/>
 <rect x="975" y="190" width="6" height="254" rx="3" fill="#7c3aed"/>
