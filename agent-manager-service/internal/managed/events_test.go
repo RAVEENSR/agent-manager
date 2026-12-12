@@ -52,6 +52,20 @@ func (c *capturing) Emit(_ context.Context, _ *gorm.DB, e modkit.Event) error {
 	return nil
 }
 
+// count is how many events were raised.
+func (c *capturing) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.events)
+}
+
+// next is the managed block of the one event raised since before events had been raised, or nil.
+func (c *capturing) next(t *testing.T, before int) map[string]any {
+	t.Helper()
+	require.Equal(t, before+1, c.count(), "the operation raises one event")
+	return c.last(t)
+}
+
 // last is the managed block of the last event, or nil.
 func (c *capturing) last(t *testing.T) map[string]any {
 	t.Helper()
@@ -72,24 +86,28 @@ func TestManagedEventPayloadNamesTheManager(t *testing.T) {
 	coreext.Set(events)
 	t.Cleanup(func() { coreext.Set(coreext.Static(nil)) })
 
+	before := events.count()
 	_, err := f.apply("ai-gateway", models.ManagedKindLLMProvider, provider("imported", "sk"), 1)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"manager": "ai-gateway", "sourceLabel": "prod-eu"}, events.last(t), "the create")
+	assert.Equal(t, map[string]any{"manager": "ai-gateway", "sourceLabel": "prod-eu"}, events.next(t, before), "the create")
 
+	before = events.count()
 	_, err = f.repos.providers.Update(context.Background(), f.ou, repositories.LLMProviderInput{
 		Handle: "imported", DisplayName: "imported", Description: "a user's note", Template: "openai",
 		Upstream: models.LLMProviderUpstream{Main: &models.LLMProviderEndpoint{URL: "https://api.openai.com/v1"}},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "ai-gateway", events.last(t)["manager"], "a user's edit of the managed row")
+	assert.Equal(t, "ai-gateway", events.next(t, before)["manager"], "a user's edit of the managed row")
 
+	before = events.count()
 	_, err = f.apply("ai-gateway", models.ManagedKindMCPServer, server("imported"), 1)
 	require.NoError(t, err)
-	assert.Equal(t, "ai-gateway", events.last(t)["manager"], "an MCP server")
+	assert.Equal(t, "ai-gateway", events.next(t, before)["manager"], "an MCP server")
 
+	before = events.count()
 	_, err = f.repos.servers.Create(context.Background(), f.ou, repositories.MCPServerInput{
 		Handle: "users", DisplayName: "users", Upstream: models.MCPServerUpstream{URL: "https://mcp.example.com"},
 	})
 	require.NoError(t, err)
-	assert.Nil(t, events.last(t), "a user's row is not managed")
+	assert.Nil(t, events.next(t, before), "a user's row is not managed")
 }

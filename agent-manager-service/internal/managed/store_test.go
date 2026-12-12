@@ -43,22 +43,22 @@ func TestStoreRecordsOneOwnerPerRow(t *testing.T) {
 	org := uuid.New()
 	r := record(org, models.ManagedKindLLMProvider, "ai-gateway", 10)
 
-	inserted, err := insertTx(tx, r)
+	inserted, err := insertTx(context.Background(), tx, r)
 	require.NoError(t, err)
 	assert.True(t, inserted)
 	again := *r
 	again.Manager = "other"
-	inserted, err = insertTx(tx, &again)
+	inserted, err = insertTx(context.Background(), tx, &again)
 	require.NoError(t, err)
 	assert.False(t, inserted, "a row has one owner")
 
-	got, err := getTx(tx, r.Kind, r.ResourceID)
+	got, err := getTx(context.Background(), tx, r.Kind, r.ResourceID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, "ai-gateway", got.Manager)
 	assert.EqualValues(t, 10, got.Revision)
 
-	missing, err := getTx(tx, r.Kind, uuid.New())
+	missing, err := getTx(context.Background(), tx, r.Kind, uuid.New())
 	require.NoError(t, err)
 	assert.Nil(t, missing)
 }
@@ -66,18 +66,18 @@ func TestStoreRecordsOneOwnerPerRow(t *testing.T) {
 func TestStoreUpdatesAndDeletes(t *testing.T) {
 	tx := db.GetDB()
 	r := record(uuid.New(), models.ManagedKindMCPServer, "ai-gateway", 1)
-	_, err := insertTx(tx, r)
+	_, err := insertTx(context.Background(), tx, r)
 	require.NoError(t, err)
 
 	revision := time.Now().UnixMicro()
-	require.NoError(t, updateTx(tx, r.Kind, r.ResourceID, revision, "prod-us"))
-	got, err := getTx(tx, r.Kind, r.ResourceID)
+	require.NoError(t, updateTx(context.Background(), tx, r.Kind, r.ResourceID, revision, "prod-us"))
+	got, err := getTx(context.Background(), tx, r.Kind, r.ResourceID)
 	require.NoError(t, err)
 	assert.Equal(t, revision, got.Revision, "a microsecond revision fits")
 	assert.Equal(t, "prod-us", got.SourceLabel)
 
-	require.NoError(t, deleteTx(tx, r.Kind, r.ResourceID))
-	got, err = getTx(tx, r.Kind, r.ResourceID)
+	require.NoError(t, deleteTx(context.Background(), tx, r.Kind, r.ResourceID))
+	got, err = getTx(context.Background(), tx, r.Kind, r.ResourceID)
 	require.NoError(t, err)
 	assert.Nil(t, got)
 }
@@ -92,7 +92,7 @@ func TestStoreListsOneModulesRowsOfAKind(t *testing.T) {
 		record(org, models.ManagedKindMCPServer, "ai-gateway", 1),
 		record(uuid.New(), models.ManagedKindLLMProvider, "ai-gateway", 1),
 	} {
-		_, err := insertTx(gdb, r)
+		_, err := insertTx(context.Background(), gdb, r)
 		require.NoError(t, err)
 	}
 	rows, err := list(context.Background(), gdb, org, models.ManagedKindLLMProvider, "ai-gateway")

@@ -28,9 +28,13 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/models"
 	"github.com/wso2/agent-manager/agent-manager-service/modkit"
 	"github.com/wso2/agent-manager/agent-manager-service/pkg/dbx"
+	"github.com/wso2/agent-manager/agent-manager-service/pkg/httpx"
 	"github.com/wso2/agent-manager/agent-manager-service/repositories"
 	"github.com/wso2/agent-manager/agent-manager-service/services"
 )
+
+// maxSourceLabel is the longest source label managed_resources stores.
+const maxSourceLabel = 255
 
 // createAttempts is how many times Apply looks again after its create lost to a row created meanwhile.
 const createAttempts = 3
@@ -52,7 +56,7 @@ func NewService(
 ) *Service {
 	return &Service{db: db, adapters: map[string]adapter{
 		models.ManagedKindLLMProviderTemplate: templateAdapter{svc: templates, repo: templateRepo},
-		models.ManagedKindLLMProvider:         providerAdapter{svc: providers, repo: providerRepo},
+		models.ManagedKindLLMProvider:         providerAdapter{svc: providers, repo: providerRepo, templates: templates},
 		models.ManagedKindMCPServer:           serverAdapter{svc: servers, repo: serverRepo},
 	}}
 }
@@ -91,6 +95,14 @@ func (s *Service) Apply(
 	if a.builtin(handle) {
 		return modkit.ApplyResult{}, &modkit.ClashError{Owner: "builtin"}
 	}
+	if len(label) > maxSourceLabel {
+		return modkit.ApplyResult{}, httpx.NewInvalidInputError("Invalid source label",
+			fmt.Sprintf("a managed resource's source label is at most %d characters", maxSourceLabel))
+	}
+	// A row's parent is locked before the row, as every other write of the two does.
+	if err := a.lockParent(ctx, tx, orgID, spec); err != nil {
+		return modkit.ApplyResult{}, err
+	}
 	// The events this write raises name the module, the create's included.
 	ctx = repositories.WithManager(ctx, module, label)
 	for range createAttempts {
@@ -108,7 +120,7 @@ func (s *Service) Apply(
 				Kind: kind, ResourceID: id, OrgID: orgID, Manager: module, SourceLabel: label,
 				Revision: revision, UpdatedAt: dbx.Now(),
 			}
-			if _, err := insertTx(tx, rec); err != nil {
+			if _, err := insertTx(ctx, tx, rec); err != nil {
 				return modkit.ApplyResult{}, err
 			}
 			return modkit.ApplyResult{ID: id.String(), Outcome: modkit.OutcomeCreated}, nil
@@ -116,7 +128,7 @@ func (s *Service) Apply(
 			return modkit.ApplyResult{}, err
 		}
 		// The row is locked: its owner is read now, and cannot change before this transaction ends.
-		rec, err := getTx(tx, kind, id)
+		rec, err := getTx(ctx, tx, kind, id)
 		if err != nil {
 			return modkit.ApplyResult{}, err
 		}
@@ -129,7 +141,7 @@ func (s *Service) Apply(
 		if err := a.update(ctx, tx, orgID, spec, desc); err != nil {
 			return modkit.ApplyResult{}, err
 		}
-		if err := updateTx(tx, kind, id, revision, label); err != nil {
+		if err := updateTx(ctx, tx, kind, id, revision, label); err != nil {
 			return modkit.ApplyResult{}, err
 		}
 		return modkit.ApplyResult{ID: id.String(), Outcome: modkit.OutcomeUpdated}, nil
@@ -161,14 +173,14 @@ func (s *Service) Release(ctx context.Context, tx *gorm.DB, orgID uuid.UUID, mod
 	if err != nil {
 		return err
 	}
-	rec, err := getTx(tx, kind, id)
+	rec, err := getTx(ctx, tx, kind, id)
 	if err != nil {
 		return err
 	}
 	if err := owned(rec, id, module); err != nil {
 		return err
 	}
-	return deleteTx(tx, kind, id)
+	return deleteTx(ctx, tx, kind, id)
 }
 
 // List is module's rows of kind in the organization.
@@ -200,12 +212,16 @@ func (s *Service) List(ctx context.Context, orgID uuid.UUID, module, kind string
 	}
 	out := make([]modkit.ManagedRow, 0, len(recs))
 	for _, r := range recs {
-		out = append(out, modkit.ManagedRow{Handle: handles[r.ResourceID], ID: r.ResourceID.String(), Revision: r.Revision})
+		handle, ok := handles[r.ResourceID]
+		if !ok {
+			continue // deleted since the records were read
+		}
+		out = append(out, modkit.ManagedRow{Handle: handle, ID: r.ResourceID.String(), Revision: r.Revision})
 	}
 	return out, nil
 }
 
 // Lookup is the managed record of a core row, or nil when no module manages it.
 func (s *Service) Lookup(ctx context.Context, db *gorm.DB, kind string, id uuid.UUID) (*models.ManagedResource, error) {
-	return getTx(db.WithContext(ctx), kind, id)
+	return getTx(ctx, db, kind, id)
 }

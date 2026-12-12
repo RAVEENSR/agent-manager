@@ -26,6 +26,7 @@ import (
 
 	"github.com/wso2/agent-manager/agent-manager-service/models"
 	"github.com/wso2/agent-manager/agent-manager-service/modkit/contracts/managedv1"
+	"github.com/wso2/agent-manager/agent-manager-service/pkg/httpx"
 	"github.com/wso2/agent-manager/agent-manager-service/repositories"
 	"github.com/wso2/agent-manager/agent-manager-service/services"
 	"github.com/wso2/agent-manager/agent-manager-service/utils"
@@ -48,6 +49,9 @@ type adapter interface {
 	update(ctx context.Context, tx *gorm.DB, orgID uuid.UUID, spec any, description string) error
 	// exists reports a create that lost to a row created meanwhile.
 	exists(err error) bool
+	// lockParent locks the row spec's row depends on, before the row itself: a provider's organization
+	// template. A parent that does not exist is left to create and update to report.
+	lockParent(ctx context.Context, tx *gorm.DB, orgID uuid.UUID, spec any) error
 }
 
 // errNoRow is a lock that found no row with the handle.
@@ -140,9 +144,12 @@ func (templateAdapter) exists(err error) bool {
 	return errors.Is(err, utils.ErrLLMProviderTemplateExists)
 }
 
+func (templateAdapter) lockParent(context.Context, *gorm.DB, uuid.UUID, any) error { return nil }
+
 type providerAdapter struct {
-	svc  services.LLMProviderService
-	repo repositories.LLMProviderRepository
+	svc       services.LLMProviderService
+	repo      repositories.LLMProviderRepository
+	templates services.LLMProviderTemplateService
 }
 
 func (providerAdapter) table() string { return models.LLMProvider{}.TableName() }
@@ -188,6 +195,21 @@ func (a providerAdapter) update(ctx context.Context, tx *gorm.DB, orgID uuid.UUI
 }
 
 func (providerAdapter) exists(err error) bool { return errors.Is(err, utils.ErrLLMProviderExists) }
+
+// lockParent locks the provider's organization template before the provider, as a template change followed by
+// a provider change in one transaction does, so two such writers cannot each hold what the other waits for.
+func (a providerAdapter) lockParent(ctx context.Context, tx *gorm.DB, orgID uuid.UUID, spec any) error {
+	_, err := a.templates.LockTx(ctx, tx, orgID, spec.(managedv1.Provider).Template)
+	if unknownTemplate(err) {
+		err = nil // the create or update reports the unknown template as the REST API does
+	}
+	return err
+}
+
+// unknownTemplate reports a template lookup that found no template by that handle.
+func unknownTemplate(err error) bool {
+	return errors.Is(err, utils.ErrLLMProviderTemplateNotFound) || (err != nil && httpx.IsValidationError(err) != nil)
+}
 
 type serverAdapter struct {
 	svc  services.MCPServerService
@@ -241,3 +263,5 @@ func (a serverAdapter) update(ctx context.Context, tx *gorm.DB, orgID uuid.UUID,
 }
 
 func (serverAdapter) exists(err error) bool { return errors.Is(err, utils.ErrMCPServerExists) }
+
+func (serverAdapter) lockParent(context.Context, *gorm.DB, uuid.UUID, any) error { return nil }

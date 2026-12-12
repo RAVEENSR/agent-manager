@@ -20,6 +20,7 @@ package managed
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -35,6 +36,7 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/models"
 	"github.com/wso2/agent-manager/agent-manager-service/modkit"
 	"github.com/wso2/agent-manager/agent-manager-service/modkit/contracts/managedv1"
+	"github.com/wso2/agent-manager/agent-manager-service/pkg/dbx"
 	"github.com/wso2/agent-manager/agent-manager-service/pkg/httpx"
 	"github.com/wso2/agent-manager/agent-manager-service/repositories"
 	"github.com/wso2/agent-manager/agent-manager-service/services"
@@ -318,4 +320,33 @@ func TestUnknownKindIsRefused(t *testing.T) {
 	_, err := newFixture(t).apply("ai-gateway", "widget/v1", nil, 1)
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, modkit.ErrManagedClash))
+}
+
+// A record whose row is gone (deleted between List's two reads) is left out, not listed with an empty handle.
+func TestListLeavesOutRowsThatAreGone(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.apply("ai-gateway", models.ManagedKindMCPServer, server("here"), 1)
+	require.NoError(t, err)
+	_, err = insertTx(context.Background(), db.GetDB(), &models.ManagedResource{
+		Kind: models.ManagedKindMCPServer, ResourceID: uuid.New(), OrgID: f.org, Manager: "ai-gateway", Revision: 1, UpdatedAt: dbx.Now(),
+	})
+	require.NoError(t, err)
+	rows, err := f.svc.List(context.Background(), f.org, "ai-gateway", models.ManagedKindMCPServer)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "here", rows[0].Handle)
+}
+
+// A source label is at most 255 characters on every database.
+func TestApplyRefusesALongSourceLabel(t *testing.T) {
+	f := newFixture(t)
+	err := db.GetDB().Transaction(func(tx *gorm.DB) error {
+		_, err := f.svc.Apply(context.Background(), tx, f.org, "ai-gateway", models.ManagedKindMCPServer,
+			server("labelled"), 1, strings.Repeat("x", 256))
+		return err
+	})
+	require.Error(t, err)
+	assert.NotNil(t, httpx.IsValidationError(err))
+	_, err = f.repos.servers.Get(context.Background(), f.ou, "labelled")
+	require.Error(t, err, "nothing written")
 }

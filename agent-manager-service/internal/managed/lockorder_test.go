@@ -33,6 +33,7 @@ import (
 	"github.com/wso2/agent-manager/agent-manager-service/db"
 	"github.com/wso2/agent-manager/agent-manager-service/models"
 	"github.com/wso2/agent-manager/agent-manager-service/modkit"
+	"github.com/wso2/agent-manager/agent-manager-service/modkit/contracts/managedv1"
 	"github.com/wso2/agent-manager/agent-manager-service/pkg/dbx"
 	"github.com/wso2/agent-manager/agent-manager-service/repositories"
 )
@@ -83,20 +84,29 @@ func asPg(err error, target **pgconn.PgError) bool {
 	return errors.As(err, target)
 }
 
+// sharedRow is one module row every unit of a test updates after its core write, so two units contend on it
+// as they do on the core row: a writer that took them in the other order would deadlock.
+func (f *fixture) sharedRow(t *testing.T) {
+	t.Helper()
+	require.NoError(t, moduleRow(db.GetDB(), f.org, "shared-module-row"))
+}
+
 // unit is a module's unit of work: the core write, then the module's row.
-func (f *fixture) unit(fn func(tx *gorm.DB) error, row string) error {
+func (f *fixture) unit(fn func(tx *gorm.DB) error, _ string) error {
 	return db.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := fn(tx); err != nil && !dbx.Retryable(err) {
 			return nil // a refused write ends the unit without its row; only a deadlock fails the test
 		} else if err != nil {
 			return err
 		}
-		return moduleRow(tx, f.org, row)
+		return tx.Model(&models.Environment{}).Where("org_id = ? AND name = ?", f.org, "shared-module-row").
+			Update("updated_at", dbx.Now()).Error
 	})
 }
 
 func TestApplyVersusRESTUpdateDoesNotDeadlock(t *testing.T) {
 	f := newFixture(t)
+	f.sharedRow(t)
 	_, err := f.apply("ai-gateway", models.ManagedKindLLMProvider, provider("shared", "sk"), 1)
 	require.NoError(t, err)
 	race(t,
@@ -132,6 +142,7 @@ func (h finalizeWritesARow) Run(_ context.Context, tx *gorm.DB, phase modkit.Pha
 
 func TestApplyVersusDeleteOfReleasedRowDoesNotDeadlock(t *testing.T) {
 	f := newFixture(t)
+	f.sharedRow(t)
 	coreext.Set(finalizeWritesARow{org: f.org})
 	t.Cleanup(func() { coreext.Set(coreext.Static(nil)) })
 	race(t,
@@ -156,6 +167,7 @@ func TestApplyVersusDeleteOfReleasedRowDoesNotDeadlock(t *testing.T) {
 
 func TestApplyVersusReleaseSweepDoesNotDeadlock(t *testing.T) {
 	f := newFixture(t)
+	f.sharedRow(t)
 	race(t,
 		func(round int) error {
 			return f.unit(func(tx *gorm.DB) error {
@@ -168,5 +180,40 @@ func TestApplyVersusReleaseSweepDoesNotDeadlock(t *testing.T) {
 			return f.unit(func(tx *gorm.DB) error {
 				return f.svc.Release(context.Background(), tx, f.org, "ai-gateway", models.ManagedKindMCPServer, "swept")
 			}, fmt.Sprintf("sweep-%d", round))
+		})
+}
+
+// A provider import locks its organization template before the provider, as a unit that changes the template
+// and then the provider does, so the two cannot each hold what the other waits for.
+func TestApplyVersusTemplateThenProviderDoesNotDeadlock(t *testing.T) {
+	f := newFixture(t)
+	f.sharedRow(t)
+	_, err := f.apply("ai-gateway", models.ManagedKindLLMProviderTemplate, template("own"), 1)
+	require.NoError(t, err)
+	onOwn := func() managedv1.Provider {
+		p := provider("on-own", "sk")
+		p.Template = "own"
+		return p
+	}
+	_, err = f.apply("ai-gateway", models.ManagedKindLLMProvider, onOwn(), 1)
+	require.NoError(t, err)
+	race(t,
+		func(round int) error {
+			return f.unit(func(tx *gorm.DB) error {
+				_, err := f.svc.Apply(context.Background(), tx, f.org, "ai-gateway", models.ManagedKindLLMProvider,
+					onOwn(), int64(100+2*round), "prod-eu")
+				return err
+			}, "")
+		},
+		func(round int) error {
+			return f.unit(func(tx *gorm.DB) error {
+				if _, err := f.svc.Apply(context.Background(), tx, f.org, "ai-gateway", models.ManagedKindLLMProviderTemplate,
+					template("own"), int64(100+2*round), "prod-eu"); err != nil {
+					return err
+				}
+				_, err := f.svc.Apply(context.Background(), tx, f.org, "ai-gateway", models.ManagedKindLLMProvider,
+					onOwn(), int64(101+2*round), "prod-eu")
+				return err
+			}, "")
 		})
 }
