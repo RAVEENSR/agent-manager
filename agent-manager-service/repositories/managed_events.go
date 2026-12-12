@@ -18,12 +18,17 @@ package repositories
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
+	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/wso2/agent-manager/agent-manager-service/models"
+	"github.com/wso2/agent-manager/agent-manager-service/utils"
 )
 
 type managerKey struct{}
@@ -58,4 +63,56 @@ func addManaged(ctx context.Context, tx *gorm.DB, kind, id string, object map[st
 	}
 	object["managed"] = map[string]any{"manager": rec.Manager, "sourceLabel": rec.SourceLabel}
 	return nil
+}
+
+// managerOf is the module that manages the row, or "" when none does.
+func managerOf(ctx context.Context, tx *gorm.DB, kind string, id uuid.UUID) (string, error) {
+	var rec models.ManagedResource
+	err := tx.WithContext(ctx).Where("kind = ? AND resource_id = ?", kind, id).Take(&rec).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading which module manages %s %s: %w", kind, id, err)
+	}
+	return rec.Manager, nil
+}
+
+// guardManagedUpdate refuses a user's update of a managed row that changes a locked field; changed names them.
+// The managing module's own writes, which Apply marks with WithManager, are not refused. Call it after locking the
+// row, so the owner and the stored fields cannot change before the write.
+func guardManagedUpdate(ctx context.Context, tx *gorm.DB, kind string, id uuid.UUID, changed func() []string) error {
+	if _, ok := ctx.Value(managerKey{}).(manager); ok {
+		return nil
+	}
+	mgr, err := managerOf(ctx, tx, kind, id)
+	if err != nil || mgr == "" {
+		return err
+	}
+	if fields := changed(); len(fields) > 0 {
+		return &utils.ManagedFieldLockedError{Manager: mgr, Fields: fields}
+	}
+	return nil
+}
+
+// guardManagedDelete refuses deleting a managed row; call it after locking the row.
+func guardManagedDelete(ctx context.Context, tx *gorm.DB, kind string, id uuid.UUID) error {
+	mgr, err := managerOf(ctx, tx, kind, id)
+	if err != nil || mgr == "" {
+		return err
+	}
+	return &utils.ManagedByModuleError{Manager: mgr}
+}
+
+// jsonEqual reports two JSON values as equal when they decode to the same thing; absent and null are equal.
+func jsonEqual(a, b []byte) bool {
+	empty := func(x []byte) bool { s := strings.TrimSpace(string(x)); return s == "" || s == "null" }
+	if empty(a) || empty(b) {
+		return empty(a) && empty(b)
+	}
+	var va, vb any
+	if json.Unmarshal(a, &va) != nil || json.Unmarshal(b, &vb) != nil {
+		return string(a) == string(b)
+	}
+	return reflect.DeepEqual(va, vb)
 }
