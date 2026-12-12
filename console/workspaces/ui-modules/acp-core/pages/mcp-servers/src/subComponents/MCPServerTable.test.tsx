@@ -90,6 +90,12 @@ describe("MCPServerTable", () => {
     );
   });
 
+  it("offers release only to users who may delete servers", () => {
+    renderTable({ mcp_server_delete: false });
+    expect(within(row("Orders")).queryByRole("button", { name: "Release" })).not.toBeInTheDocument();
+    expect(within(row("Orders")).getByText("Managed by AI Gateway · prod-eu")).toBeInTheDocument();
+  });
+
   it("deletes a server it does not manage after confirmation", async () => {
     renderTable();
     fireEvent.click(within(row("Weather")).getByRole("button", { name: "Delete" }));

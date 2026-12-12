@@ -39,7 +39,10 @@ import {
   RESOURCE_ROW_TIME,
   ResourceTable,
 } from "@agent-management-platform/views";
-import { useResourceAccess } from "@agent-management-platform/feature-management";
+import {
+  useFeatureAccess,
+  useResourceAccess,
+} from "@agent-management-platform/feature-management";
 
 interface MCPServerTableProps {
   /** CTA shown in the empty state; the page owns how a server gets registered. */
@@ -52,6 +55,8 @@ export function MCPServerTable({ createAction }: MCPServerTableProps) {
   const [searchValue, setSearchValue] = useState("");
   const { addConfirmation } = useConfirmationDialog();
   const { canWrite } = useResourceAccess("mcp_server");
+  // Releasing is gated by the delete permission, which write alone does not imply.
+  const canDelete = useFeatureAccess("mcp_server_delete");
   const { data, isLoading, error } = useListMCPServers({ orgName: orgId }, { limit: 100 });
   const { mutate: deleteServer } = useDeleteMCPServer();
   const { mutate: releaseServer } = useReleaseMCPServer();
@@ -134,7 +139,7 @@ export function MCPServerTable({ createAction }: MCPServerTableProps) {
                   )}
                   {canWrite && (
                     <Box className={RESOURCE_ROW_ACTIONS} sx={{ display: "flex", gap: 1 }}>
-                      {server.managed && (
+                      {server.managed && canDelete && (
                         <Button
                           variant="outlined"
                           size="small"

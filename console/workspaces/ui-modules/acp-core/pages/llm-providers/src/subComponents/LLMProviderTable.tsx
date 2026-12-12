@@ -47,7 +47,10 @@ import {
   RESOURCE_ROW_TIME,
   ResourceTable,
 } from "@agent-management-platform/views";
-import { useResourceAccess } from "@agent-management-platform/feature-management";
+import {
+  useFeatureAccess,
+  useResourceAccess,
+} from "@agent-management-platform/feature-management";
 
 interface LLMProviderTableProps {
   /** CTA shown in the empty state; the page owns how a provider gets created. */
@@ -62,6 +65,8 @@ export function LLMProviderTable({ createAction }: LLMProviderTableProps) {
   const [rowsPerPage, setRowsPerPage] = useState(5);
   const { addConfirmation } = useConfirmationDialog();
   const { canWrite } = useResourceAccess("llm_provider");
+  // Releasing is gated by the delete permission, which write alone does not imply.
+  const canDelete = useFeatureAccess("llm_provider_delete");
 
   const {
     data: providersList,
@@ -245,7 +250,7 @@ export function LLMProviderTable({ createAction }: LLMProviderTableProps) {
                       {/* In the tab order even while hidden: tabbing to it reveals it. */}
                       {canWrite && (
                         <Box className={RESOURCE_ROW_ACTIONS} sx={{ display: "flex", gap: 1 }}>
-                          {provider.managed && (
+                          {provider.managed && canDelete && (
                             <Button
                               variant="outlined"
                               size="small"

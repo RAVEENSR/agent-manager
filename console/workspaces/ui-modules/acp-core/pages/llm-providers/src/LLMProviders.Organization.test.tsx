@@ -165,6 +165,23 @@ describe("LLMProvidersOrganization", () => {
     );
   });
 
+  it("offers release only to users who may delete providers", () => {
+    hoisted.list = {
+      data: { providers: [{ ...provider(1), managed: {
+        manager: "ai-gateway",
+        managerDisplayName: "AI Gateway",
+        managerActive: true,
+        sourceLabel: "prod-eu",
+        editableFields: ["description"],
+      } }] },
+      isLoading: false,
+      error: null,
+    };
+    renderPage("/org/acme/llm-providers", { llm_provider_delete: false });
+    fireEvent.mouseEnter(row("Provider 1"));
+    expect(within(row("Provider 1")).queryByRole("button", { name: "Release" })).not.toBeInTheDocument();
+  });
+
   it("pages through more than five providers", () => {
     hoisted.list.data = { providers: Array.from({ length: 7 }, (_, i) => provider(i + 1)) };
     renderPage();

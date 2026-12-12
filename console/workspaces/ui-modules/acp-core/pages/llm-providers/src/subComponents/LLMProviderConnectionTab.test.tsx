@@ -75,6 +75,9 @@ describe("LLMProviderConnectionTab", () => {
     } });
     expect(screen.getByText(/Managed by AI Gateway from prod-eu/)).toBeInTheDocument();
     expect(endpoint()).toBeDisabled();
+    expect(screen.getByLabelText("Authentication Header")).toBeDisabled();
+    expect(screen.getByLabelText("Credentials")).toBeDisabled();
+    expect(screen.getByRole("combobox")).toHaveAttribute("aria-disabled", "true");
     expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   });
 

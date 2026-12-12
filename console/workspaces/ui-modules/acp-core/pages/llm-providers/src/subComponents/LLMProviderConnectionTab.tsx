@@ -279,6 +279,7 @@ export function LLMProviderConnectionTab({
             <TextInput
               select
               label="Authentication"
+                disabled={!canWrite}
                 size="small"
                 value={authenticationType || AUTH_TYPE_API_KEY}
                 onChange={(e) =>
@@ -307,6 +308,7 @@ export function LLMProviderConnectionTab({
           <Grid size={{ xs: 12, md: 12, xl: 8 }}>
             <TextInput
               label="Credentials"
+              disabled={!canWrite}
               maxLength={INPUT_LIMITS.SECRET}
               hideCharacterCount
               size="small"

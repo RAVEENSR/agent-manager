@@ -82,6 +82,29 @@ describe("EditLLMProvider", () => {
     expect(descriptionInput()).toBeEnabled();
   });
 
+  it("sends a managed provider's current name, even when a module renamed it after the form opened", async () => {
+    const managed = {
+      manager: "ai-gateway",
+      managerDisplayName: "AI Gateway",
+      managerActive: true,
+      sourceLabel: "prod-eu",
+      editableFields: ["description"],
+    };
+    hoisted.provider.data = makeProvider({ description: "Main provider", managed });
+    const view = renderPage();
+    const renamed = makeProvider({ name: "Renamed by the gateway", description: "Main provider", managed });
+    hoisted.provider = { ...hoisted.provider, data: renamed };
+    view.rerenderWith(<EditLLMProvider />);
+    fireEvent.change(descriptionInput(), { target: { value: "a user's note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(hoisted.update.mutateAsync).toHaveBeenCalledWith({
+        params: { orgName: "acme", providerId: "p-1" },
+        body: { ...renamed, name: "Renamed by the gateway", description: "a user's note" },
+      }),
+    );
+  });
+
   it("saves trimmed values over the full provider and returns to its page", async () => {
     renderPage();
     fireEvent.change(nameInput(), { target: { value: "  OpenAI Primary " } });

@@ -122,7 +122,8 @@ function EditLLMProviderForm({
           params: { orgName: orgId, providerId },
           body: {
             ...provider,
-            name: formData.name.trim(),
+            // A module may rename a managed provider while the form is open: send its current name.
+            name: provider.managed ? provider.name : formData.name.trim(),
             description: formData.description?.trim() || undefined,
           },
         });
