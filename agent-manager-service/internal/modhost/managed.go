@@ -152,6 +152,9 @@ type managedTx struct {
 	// broken is a call whose savepoint could not be rolled back: its writes may remain, so the unit must not
 	// commit. retry is a lock conflict a call hit, which re-runs the unit even if fn swallowed it.
 	broken, retry error
+	// nested is set when the module tried to open a nested transaction: the unit fails, whatever the database
+	// driver did with the refused savepoint (PostgreSQL's dialect drops the error).
+	nested bool
 }
 
 // committed is the unit's audit records, once fn has returned.
@@ -186,7 +189,7 @@ func (u *managedTx) run(ctx context.Context, tx *gorm.DB, fn func(context.Contex
 	// The module's handle refuses savepoints, so a nested transaction of its own cannot roll back a managed
 	// write whose audit record would then still be written.
 	u.tx = u.core.Session(&gorm.Session{NewDB: true, Context: u.ctx})
-	u.tx.Statement.ConnPool = noSavepoints{conn}
+	u.tx.Statement.ConnPool = noSavepoints{guardedConn: conn, unit: u}
 
 	done := make(chan error, 1)
 	go func() {
@@ -208,7 +211,10 @@ func (u *managedTx) run(ctx context.Context, tx *gorm.DB, fn func(context.Contex
 	u.mu.Unlock()
 	conn.close()
 	u.mu.Lock()
-	if err == nil {
+	switch {
+	case u.nested:
+		err = errNestedInUnit
+	case err == nil:
 		// A rollback that failed leaves writes the module may think undone; a swallowed lock conflict still
 		// needs the unit run again.
 		err = cmp.Or(u.broken, u.retry)
@@ -341,11 +347,17 @@ var errNestedInUnit = errors.New("modkit: a unit of work cannot hold a nested tr
 
 // noSavepoints is the module's view of a unit's connection: savepoints, which nested transactions are made of, are
 // refused, so a module cannot roll back part of the unit.
-type noSavepoints struct{ *guardedConn }
+type noSavepoints struct {
+	*guardedConn
+	unit *managedTx
+}
 
 func (n noSavepoints) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	q := strings.ToUpper(strings.TrimSpace(query))
 	if strings.HasPrefix(q, "SAVEPOINT") || strings.HasPrefix(q, "ROLLBACK TO") || strings.HasPrefix(q, "RELEASE") {
+		n.unit.mu.Lock()
+		n.unit.nested = true
+		n.unit.mu.Unlock()
 		return nil, errNestedInUnit
 	}
 	return n.guardedConn.ExecContext(ctx, query, args...)
